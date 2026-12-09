@@ -24,6 +24,8 @@ ethwatch/
 
 The `watch` package holds the math, the formatting and the polling loop, and none of it needs a real node to test. `main.go` connects to the node, picks between polling and a live subscription, and prints. This time ethkit's `units` is used inside `watch`, because formatting a block or a balance change is part of what the tests check. The tradeoff is that `watch` now depends on ethkit, where ethquery's `rpc` package depended on nothing.
 
+Variable names in this spec say what they hold (`testCase`, `header`, `lastSent`) rather than using the one or two letters common in Go code. Four short names stay, because every Go codebase and every go-ethereum example uses them: `err` for an error, `t` for the test handle in a test, `f` for the fuzz handle in a fuzz test, and `ctx` for a context (explained in task 1.4). The tradeoff is longer lines, and code you read elsewhere will mostly use the short style.
+
 ## Step 1: start the module and meet go-ethereum
 
 This step creates the module, reuses your node from ethquery, and makes your first calls through go-ethereum.
@@ -69,8 +71,8 @@ if err != nil {
 	fmt.Println(err)
 	return
 }
-n, err := client.BlockNumber(context.Background())
-fmt.Println(n, err)
+blockNumber, err := client.BlockNumber(context.Background())
+fmt.Println(blockNumber, err)
 ```
 
 `ethclient.Dial` builds a client for the node, like your `NewClient` did. `BlockNumber` sends `eth_blockNumber`, checks the reply, parses the hex and returns a `uint64`, which is your tasks 2.5 to 4.2 of ethquery in one call. A block number fits in a `uint64` with room to spare, so the library uses a plain number here.
@@ -80,19 +82,19 @@ The new argument is a context, a value you pass to every call that might be slow
 Run `go run .` and expect a block number followed by `<nil>`. Then add two more lines.
 
 ```go
-h, err := client.HeaderByNumber(context.Background(), nil)
-fmt.Println(h.Number, h.BaseFee, err)
+header, err := client.HeaderByNumber(context.Background(), nil)
+fmt.Println(header.Number, header.BaseFee, err)
 ```
 
-A header is the summary at the top of a block (its number, time, base fee and more, without the transactions). Passing `nil` as the number asks for the latest block. `h.Number` and `h.BaseFee` are both `*big.Int`, a pointer to a number with no size limit, and step 2 is about working with them. Expect a block number, a base fee in wei, and `<nil>`. Leave these lines in place, since step 4 replaces `main` entirely.
+A header is the summary at the top of a block (its number, time, base fee and more, without the transactions). Passing `nil` as the number asks for the latest block. `header.Number` and `header.BaseFee` are both `*big.Int`, a pointer to a number with no size limit, and step 2 is about working with them. Expect a block number, a base fee in wei, and `<nil>`. Leave these lines in place, since step 4 replaces `main` entirely.
 
 ## Step 2: big.Int math
 
 This step builds the arithmetic and formatting in ten small tasks, and it starts with the one rule that makes `big.Int` safe to use.
 
-In ethquery you only turned hex into a `big.Int` and back. Doing math with one looks different from Solidity. In Solidity you write `z = x * y`. In Go you write `z.Mul(x, y)`, which means "set `z` to `x` times `y`", and it also returns `z`. You have to provide the `z`, a box for the result, and `new(big.Int)` makes a fresh one. So the usual way to multiply is `new(big.Int).Mul(x, y)`.
+In ethquery you only turned hex into a `big.Int` and back. Doing math with one looks different from Solidity. In Solidity you write `result = price * amount`. In Go you write `result.Mul(price, amount)`, which means "set `result` to `price` times `amount`", and it also returns `result`. You have to provide `result`, a box for the answer, and `new(big.Int)` makes a fresh one. So the usual way to multiply is `new(big.Int).Mul(price, amount)`.
 
-The trap is writing `x.Mul(x, y)`. It works and gives the right answer, but it overwrites `x`. Since `x` is a pointer, everything else that points to it sees the new value too. If `x` is a block's base fee, you have just changed the header's base fee for every other part of the program. Solidity has nothing like this, because `uint256` is copied on every assignment. The rule for this project is that every result goes into `new(big.Int)`, and never into one of the inputs. Tasks 2.3 and 2.10 have you break this rule on purpose and watch a test catch it.
+The trap is writing `price.Mul(price, amount)`. It works and gives the right answer, but it overwrites `price`. Since `price` is a pointer, everything else that points to it sees the new value too. If `price` is a block's base fee, you have just changed the header's base fee for every other part of the program. Solidity has nothing like this, because `uint256` is copied on every assignment. The rule for this project is that every result goes into `new(big.Int)`, and never into one of the inputs. Tasks 2.3 and 2.10 have you break this rule on purpose and watch a test catch it.
 
 ### 2.1 Create the package
 
@@ -132,14 +134,14 @@ Create `watch/fees_test.go` with `package watch` and a `TestTransferCost` table 
 | `1000000000` | `21000000000000` |
 | `18446744073709551615` | `387381625547900583915000` |
 
-The third row is a 1 gwei base fee. The last row is the largest `uint64`, and its answer is too big for a `uint64`, so this is a result only `big.Int` can hold. Inside each `t.Run`, build the input from the string the same way as in ethquery, but in base 10.
+The third row is a 1 gwei base fee. The last row is the largest `uint64`, and its answer is too big for a `uint64`, so this is a result only `big.Int` can hold. Name the loop variable `testCase` (`for _, testCase := range cases`), and inside each `t.Run`, build the input from the string the same way as in ethquery, but in base 10.
 
 ```go
-fee, _ := new(big.Int).SetString(tc.fee, 10)
+fee, _ := new(big.Int).SetString(testCase.fee, 10)
 got := TransferCost(fee)
 ```
 
-Then make two checks. The first fails with `t.Errorf` when `got.String() != tc.want`. The second fails when `fee.String() != tc.fee`, with the message `"input changed to %s"`, and it checks the rule from the start of this step.
+Then make two checks. The first fails with `t.Errorf` when `got.String() != testCase.want`. The second fails when `fee.String() != testCase.fee`, with the message `"input changed to %s"`, and it checks the rule from the start of this step.
 
 Run `go test -v ./watch`. Then break the rule: change the body of `TransferCost` to `return baseFee.Mul(baseFee, big.NewInt(transferGas))`. The answers are still right, so the first check passes, and the second fails with `input changed to 21000`. Put `new(big.Int)` back.
 
@@ -151,16 +153,16 @@ Add ethkit to the module with `go get github.com/i3arba/ethkit`, then add this f
 
 ```go
 // FormatHead describes one block in a single line.
-func FormatHead(h *types.Header) (string, error)
+func FormatHead(header *types.Header) (string, error)
 ```
 
 Write it in three parts.
 
-1. When `h.BaseFee == nil`, return `fmt.Sprintf("block %s", h.Number), nil`. Blocks before the London upgrade (August 2021, block 12965000) have no base fee, so the field is `nil`, and without this check those blocks would give an error instead of a line.
-2. Convert the base fee with `units.Convert(h.BaseFee.String(), "wei", "gwei")`, and the transfer cost with `units.Convert(TransferCost(h.BaseFee).String(), "wei", "ether")`. Return `"", err` when either fails.
-3. Return `fmt.Sprintf("block %s | base fee %s gwei | transfer %s ETH", h.Number, fee, cost), nil`.
+1. When `header.BaseFee == nil`, return `fmt.Sprintf("block %s", header.Number), nil`. Blocks before the London upgrade (August 2021, block 12965000) have no base fee, so the field is `nil`, and without this check those blocks would give an error instead of a line.
+2. Convert the base fee with `baseFeeInGwei, err := units.Convert(header.BaseFee.String(), "wei", "gwei")`, and the transfer cost with `transferInEther, err := units.Convert(TransferCost(header.BaseFee).String(), "wei", "ether")`. Return `"", err` when either fails.
+3. Return `fmt.Sprintf("block %s | base fee %s gwei | transfer %s ETH", header.Number, baseFeeInGwei, transferInEther), nil`.
 
-`%s` works on `h.Number` even though it is not a string, because `big.Int` has a `String` method and `fmt` calls it for you.
+`%s` works on `header.Number` even though it is not a string, because `big.Int` has a `String` method and `fmt` calls it for you.
 
 ### 2.5 Test the block line
 
@@ -189,10 +191,10 @@ cases := []struct {
 The `\|` in this table is only how a `|` is written inside a Markdown table, so type a plain `|` in Go. In each row, build a header with only the two fields you need, and the rest stay empty.
 
 ```go
-h := &types.Header{Number: big.NewInt(tc.number), BaseFee: tc.baseFee}
+header := &types.Header{Number: big.NewInt(testCase.number), BaseFee: testCase.baseFee}
 ```
 
-Then call `FormatHead(h)` and use the usual checks, `t.Fatalf` on an error and `t.Errorf` when `got != tc.want`. Run `go test -v ./watch`. To see why part 1 of task 2.4 exists, comment out the `nil` check and run again. The "no base fee" row fails with `invalid amount: "<nil>"`, because a `nil` `big.Int` writes itself as the text `<nil>`, which your ethkit `Convert` rightly rejects. Put the check back.
+Then call `got, err := FormatHead(header)` and use the usual checks, `t.Fatalf` on an error and `t.Errorf` when `got != testCase.want`. Run `go test -v ./watch`. To see why part 1 of task 2.4 exists, comment out the `nil` check and run again. The "no base fee" row fails with `invalid amount: "<nil>"`, because a `nil` `big.Int` writes itself as the text `<nil>`, which your ethkit `Convert` rightly rejects. Put the check back.
 
 ### 2.6 The balance tracker
 
@@ -212,14 +214,14 @@ func NewTracker(start *big.Int) *Tracker {
 }
 
 // Update records a new balance and returns how much it changed, and whether it changed at all.
-func (t *Tracker) Update(balance *big.Int) (*big.Int, bool)
+func (tracker *Tracker) Update(balance *big.Int) (*big.Int, bool)
 ```
 
-`Update` is the first method in this ladder that changes the value it is called on. It needs `(t *Tracker)` with a pointer, so the change to `t.last` stays after the call. Without the `*`, Go would hand the method a copy, and the update would vanish when it returned. Write the body in three parts.
+`Update` is the first method in this ladder that changes the value it is called on. It needs `(tracker *Tracker)` with a pointer, so the change to `tracker.last` stays after the call. Without the `*`, Go would hand the method a copy, and the update would vanish when it returned. The name before the type is yours to choose, and inside the method it means "the tracker this was called on", so `tracker` reads well. Many Go projects shorten it to `t`, which is easy to mix up with the `t` in tests. Write the body in three parts.
 
-1. When `balance.Cmp(t.last) == 0`, return `nil, false`. `Cmp` compares two `big.Int` values and returns -1, 0 or 1, since `==` on two pointers only checks whether they are the same box, not the same number.
-2. Compute `change := new(big.Int).Sub(balance, t.last)`, new minus old, so money coming in is positive.
-3. Set `t.last = balance` and return `change, true`.
+1. When `balance.Cmp(tracker.last) == 0`, return `nil, false`. `Cmp` compares two `big.Int` values and returns -1, 0 or 1, since `==` on two pointers only checks whether they are the same box, not the same number.
+2. Compute `change := new(big.Int).Sub(balance, tracker.last)`, new minus old, so money coming in is positive.
+3. Set `tracker.last = balance` and return `change, true`.
 
 Part 3 keeps the caller's pointer instead of copying the number. The tradeoff is that the tracker trusts nobody changes that `big.Int` afterwards, which holds as long as every function follows the rule from the start of this step. Copying with `new(big.Int).Set(balance)` would remove that trust, at the cost of one more `big.Int` per update.
 
@@ -231,7 +233,7 @@ Create `watch/balance_test.go`. This table is different from the earlier ones, b
 
 ```go
 func TestTracker(t *testing.T) {
-	tr := NewTracker(big.NewInt(100))
+	tracker := NewTracker(big.NewInt(100))
 	steps := []struct {
 		balance int64
 		want    string
@@ -240,8 +242,8 @@ func TestTracker(t *testing.T) {
 		{100, "", false},
 		// add the other rows from the table below
 	}
-	for _, s := range steps {
-		change, changed := tr.Update(big.NewInt(s.balance))
+	for _, step := range steps {
+		change, changed := tracker.Update(big.NewInt(step.balance))
 		// your checks go here
 	}
 }
@@ -255,7 +257,7 @@ func TestTracker(t *testing.T) {
 | `120` | `-30` | `true` | 30 went out |
 | `0` | `-120` | `true` | emptied |
 
-Write two checks. When `changed != s.changed`, fail with `t.Fatalf`, since the rest of the steps would make no sense. When `changed` is true and `change.String() != s.want`, fail with `t.Errorf`. Run `go test -v ./watch`.
+Write two checks. When `changed != step.changed`, fail with `t.Fatalf`, since the rest of the steps would make no sense. When `changed` is true and `change.String() != step.want`, fail with `t.Errorf`. Run `go test -v ./watch`.
 
 ### 2.8 Signed ether
 
@@ -268,9 +270,9 @@ func SignedEther(wei *big.Int) (string, error)
 
 Your ethkit `Convert` only takes amounts with no sign, so convert the size of the number and add the sign yourself. Import `"github.com/i3arba/ethkit/units"` and write it in three parts.
 
-1. `abs := new(big.Int).Abs(wei)` gives the number without its sign.
-2. Convert `abs.String()` from `"wei"` to `"ether"`, and return `"", err` if that fails.
-3. Look at `wei.Sign()`, which is 1 for positive, -1 for negative and 0 for zero. Put `"+"` in front for 1, `"-"` for -1, and nothing for 0.
+1. `withoutSign := new(big.Int).Abs(wei)` gives the number without its sign.
+2. Convert it with `inEther, err := units.Convert(withoutSign.String(), "wei", "ether")`, and return `"", err` if that fails.
+3. Look at `wei.Sign()`, which is 1 for positive, -1 for negative and 0 for zero. Return `"+" + inEther` for 1, `"-" + inEther` for -1, and `inEther` alone for 0.
 
 A `switch wei.Sign()` with `case 1:` and `case -1:` reads well here, with the zero case returned after the `switch`.
 
@@ -278,7 +280,7 @@ A `switch wei.Sign()` with `case 1:` and `case -1:` reads well here, with the ze
 
 This task checks the sign and the conversion together.
 
-Add `TestSignedEther` with a table of `wei, want string`, building the input with `SetString(tc.wei, 10)` as in task 2.3.
+Add `TestSignedEther` with a table of `wei, want string`, building the input with `SetString(testCase.wei, 10)` as in task 2.3.
 
 | wei | want |
 |---|---|
@@ -304,11 +306,11 @@ A property is a statement that holds for every input, and a fuzz test checks it 
 
 This part states the property for `Update` and argues why it has to be true.
 
-The property is this: for any two balances `a` and `b`, a tracker started at `a` and updated with `b` reports a change exactly when `a` and `b` differ, `a` plus the change equals `b`, and both `a` and `b` still hold their original values afterwards.
+The property is this: for any two balances, a starting one and a next one, a tracker started at the first and updated with the second reports a change exactly when the two differ, the start plus the change equals the next balance, and both balances still hold their original values afterwards.
 
-The first part holds because "changed" means "different", by definition. The second is a round trip. `Update` subtracts `a` from `b`, so adding `a` back must give `b`. The third is a never-changes property, and it is the rule from the start of this step, written as a check. It holds because `Update` writes only into `new(big.Int)`.
+The first part holds because "changed" means "different", by definition. The second is a round trip. `Update` subtracts the start from the next balance, so adding the start back must give the next balance. The third is a never-changes property, and it is the rule from the start of this step, written as a check. It holds because `Update` writes only into `new(big.Int)`.
 
-The property catches three kinds of mistake. Subtracting the wrong way round (`t.last` minus `balance`) breaks the round trip. Writing the result into `t.last`, as in `t.last.Sub(balance, t.last)`, changes `a`. Writing it into `balance` changes `b`. The table in task 2.7 misses the second one, because it never looks at the start value again, and you will see that below.
+The property catches three kinds of mistake. Subtracting the wrong way round (`tracker.last` minus `balance`) breaks the round trip. Writing the result into `tracker.last`, as in `tracker.last.Sub(balance, tracker.last)`, changes the starting balance. Writing it into `balance` changes the next one. The table in task 2.7 misses the second one, because it never looks at the start value again, and you will see that below.
 
 It misses three things.
 
@@ -325,24 +327,24 @@ This part turns the property into code.
 ```go
 func FuzzTracker(f *testing.F) {
 	f.Add(uint64(100), uint64(150))
-	f.Fuzz(func(t *testing.T, a, b uint64) {
-		start := new(big.Int).SetUint64(a)
-		next := new(big.Int).SetUint64(b)
-		tr := NewTracker(start)
+	f.Fuzz(func(t *testing.T, startValue, nextValue uint64) {
+		start := new(big.Int).SetUint64(startValue)
+		next := new(big.Int).SetUint64(nextValue)
+		tracker := NewTracker(start)
 
-		change, changed := tr.Update(next)
+		change, changed := tracker.Update(next)
 		// your checks go here
 	})
 }
 ```
 
-The fuzzer now picks two numbers per run, and `f.Add` gives it a starting pair. `SetUint64` turns a `uint64` into a `big.Int`. Write the property as three checks.
+The fuzzer now picks two numbers per run, `startValue` and `nextValue`, and `f.Add` gives it a starting pair. `start` and `next` are the same two numbers as `big.Int` boxes, made with `SetUint64`, which turns a `uint64` into a `big.Int`. Keeping the plain `uint64` copies is what lets the checks below notice when a box was changed. Write the property as three checks.
 
-1. Fail with `t.Fatalf` when `changed != (a != b)`.
-2. When `changed` is true, compute `sum := new(big.Int).Add(new(big.Int).SetUint64(a), change)` and fail when `sum.Cmp(new(big.Int).SetUint64(b)) != 0`. The expected value is rebuilt from `a`, not taken from `start`, because `start` is the box the property suspects.
-3. Fail when `start` no longer equals `a` or `next` no longer equals `b`, comparing each with `Cmp` against a fresh `SetUint64` of the original.
+1. Fail with `t.Fatalf` when `changed != (startValue != nextValue)`.
+2. When `changed` is true, compute `sum := new(big.Int).Add(new(big.Int).SetUint64(startValue), change)` and fail when `sum.Cmp(new(big.Int).SetUint64(nextValue)) != 0`. The expected value is rebuilt from `startValue`, not taken from `start`, because `start` is the box the property suspects.
+3. Fail when `start` no longer equals `startValue` or `next` no longer equals `nextValue`, comparing each with `Cmp` against a fresh `SetUint64` of the original.
 
-Run `go test -fuzz=FuzzTracker -fuzztime=30s ./watch`. Then break the rule: change part 2 of `Update` to `change := t.last.Sub(balance, t.last)`. Run `go test ./watch` and see `TestTracker` still pass. Then fuzz again and watch it fail straight away. Put `new(big.Int)` back, and delete the `watch/testdata` folder the fuzzer created to save the failing input, since that bug was planted.
+Run `go test -fuzz=FuzzTracker -fuzztime=30s ./watch`. Then break the rule: change part 2 of `Update` to `change := tracker.last.Sub(balance, tracker.last)`. Run `go test ./watch` and see `TestTracker` still pass. Then fuzz again and watch it fail straight away. Put `new(big.Int)` back, and delete the `watch/testdata` folder the fuzzer created to save the failing input, since that bug was planted.
 
 Done when `go test ./watch` passes and 30 seconds of fuzzing finds nothing.
 
@@ -374,14 +376,14 @@ In ethquery, tests used a fake HTTP server instead. That would be painful here, 
 This task writes the signature, which introduces channels.
 
 ```go
-// Poll asks src for the latest block every interval and sends every new header on out, in order,
-// until ctx is cancelled.
-func Poll(ctx context.Context, src HeaderSource, every time.Duration, out chan<- *types.Header) error {
+// Poll asks source for the latest block every interval and sends every new header on newHeaders,
+// in order, until ctx is cancelled.
+func Poll(ctx context.Context, source HeaderSource, interval time.Duration, newHeaders chan<- *types.Header) error {
 	return nil
 }
 ```
 
-A channel is a pipe that carries values from one part of the program to another while both are running. `chan<- *types.Header` is a channel `Poll` may only send headers into, and the arrow shows the direction. Sending with `out <- h` waits until someone on the other end receives, so the two sides stay in step. Run `go build ./...` and expect no output.
+A channel is a pipe that carries values from one part of the program to another while both are running. `chan<- *types.Header` is a channel `Poll` may only send headers into, and the arrow shows the direction. Sending with `newHeaders <- header` waits until someone on the other end receives, so the two sides stay in step. Run `go build ./...` and expect no output.
 
 ### 3.3 The loop
 
@@ -390,13 +392,13 @@ This task writes the loop that runs until the context says stop.
 Replace the body with this, which fetches the latest header once per round and then waits.
 
 ```go
-ticker := time.NewTicker(every)
+ticker := time.NewTicker(interval)
 defer ticker.Stop()
 
-first := true
-var last uint64
+isFirstRound := true
+var lastSent uint64
 for {
-	latest, err := src.HeaderByNumber(ctx, nil)
+	latest, err := source.HeaderByNumber(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("fetching latest block: %w", err)
 	}
@@ -410,7 +412,7 @@ for {
 }
 ```
 
-`for { }` with no condition loops forever, and the `return` statements are the only ways out. A ticker sends on its channel `ticker.C` once per interval, and `defer ticker.Stop()` releases it when `Poll` returns. `select` waits on several channels at once and runs the first case that is ready. `ctx.Done()` is a channel that closes when the context is cancelled, so this `select` means "wait for the next tick, unless someone says stop first". `ctx.Err()` then says why, usually `context.Canceled`. `first` and `last` are used in task 3.5, so the build complains until then.
+`for { }` with no condition loops forever, and the `return` statements are the only ways out. A ticker sends on its channel `ticker.C` once per interval, and `defer ticker.Stop()` releases it when `Poll` returns. `select` waits on several channels at once and runs the first case that is ready. `ctx.Done()` is a channel that closes when the context is cancelled, so this `select` means "wait for the next tick, unless someone says stop first". `ctx.Err()` then says why, usually `context.Canceled`. `isFirstRound` and `lastSent` (the number of the last block sent) are used in task 3.5, so the build complains until then.
 
 When fetching fails, `Poll` returns, and the whole watch stops. The tradeoff is that a single network hiccup ends a long watch. Retrying is out of scope for this project.
 
@@ -419,9 +421,9 @@ When fetching fails, `Poll` returns, and the whole watch stops. The tradeoff is 
 This task writes a helper that sends a header but gives up when the context is cancelled.
 
 ```go
-func send(ctx context.Context, out chan<- *types.Header, h *types.Header) error {
+func send(ctx context.Context, newHeaders chan<- *types.Header, header *types.Header) error {
 	select {
-	case out <- h:
+	case newHeaders <- header:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -429,7 +431,7 @@ func send(ctx context.Context, out chan<- *types.Header, h *types.Header) error 
 }
 ```
 
-A plain `out <- h` waits until someone receives. If the receiver has stopped listening, it waits forever, and `Poll` never ends. Putting the send in a `select` next to `ctx.Done()` means a cancel always gets through.
+A plain `newHeaders <- header` waits until someone receives. If the receiver has stopped listening, it waits forever, and `Poll` never ends. Putting the send in a `select` next to `ctx.Done()` means a cancel always gets through.
 
 ### 3.5 Send each new block once
 
@@ -437,12 +439,12 @@ This task fills in the gap left in task 3.3, which decides what to send each rou
 
 Write it in two parts, in this order.
 
-1. When `first` is true, send `latest` with `send(ctx, out, latest)`, set `last = latest.Number.Uint64()`, and set `first = false`. ethwatch starts at the newest block and never goes back further.
-2. Then, while `last < latest.Number.Uint64()`, fetch block `last+1` with `src.HeaderByNumber(ctx, new(big.Int).SetUint64(last+1))`, send it, and add 1 to `last`. When fetching fails, return `fmt.Errorf("fetching block %d: %w", last+1, err)`.
+1. When `isFirstRound` is true, send `latest` with `send(ctx, newHeaders, latest)`, set `lastSent = latest.Number.Uint64()`, and set `isFirstRound = false`. ethwatch starts at the newest block and never goes back further.
+2. Then, while `lastSent < latest.Number.Uint64()`, fetch the next block with `header, err := source.HeaderByNumber(ctx, new(big.Int).SetUint64(lastSent+1))`, send it with `send(ctx, newHeaders, header)`, and add 1 with `lastSent++`. When fetching fails, return `fmt.Errorf("fetching block %d: %w", lastSent+1, err)`.
 
 Return the error from `send` straight away whenever it is not `nil`, in both parts. `Uint64()` turns a `big.Int` back into a plain number, which is safe for block numbers.
 
-Part 2 does two jobs. When the node is still on the same block, `last` equals the latest number and nothing is sent, so a block is never sent twice. When the node moved more than one block since the last round, the loop fetches each block in between, so none is skipped. The tradeoff is extra requests. The newest block is fetched twice each round (once as "latest", once by number), and after a long gap there is one request per missed block.
+Part 2 does two jobs. When the node is still on the same block, `lastSent` equals the latest number and nothing is sent, so a block is never sent twice. When the node moved more than one block since the last round, the loop fetches each block in between, so none is skipped. The tradeoff is extra requests. The newest block is fetched twice each round (once as "latest", once by number), and after a long gap there is one request per missed block.
 
 ### 3.6 A fake node for tests
 
@@ -459,20 +461,20 @@ type fakeSource struct {
 	err    error
 }
 
-func (f *fakeSource) HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error) {
-	if f.err != nil {
-		return nil, f.err
+func (fake *fakeSource) HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error) {
+	if fake.err != nil {
+		return nil, fake.err
 	}
 	if number != nil {
 		return &types.Header{Number: new(big.Int).Set(number)}, nil
 	}
-	i := min(f.calls, len(f.latest)-1)
-	f.calls++
-	return &types.Header{Number: new(big.Int).SetUint64(f.latest[i])}, nil
+	index := min(fake.calls, len(fake.latest)-1)
+	fake.calls++
+	return &types.Header{Number: new(big.Int).SetUint64(fake.latest[index])}, nil
 }
 ```
 
-With `latest: []uint64{5, 5, 6}`, the first three polls see 5, 5 and 6, and every poll after that sees 6. The method has a pointer receiver for the same reason as `Update`, so `f.calls++` sticks. `min` is built into Go and returns the smaller value. `new(big.Int).Set(number)` copies the number instead of keeping the caller's pointer, following the rule from step 2.
+With `latest: []uint64{5, 5, 6}`, the first three polls see 5, 5 and 6, and every poll after that sees 6. The method has a pointer receiver for the same reason as `Update`, so `fake.calls++` sticks. `min` is built into Go and returns the smaller value, which keeps `index` inside the list. `new(big.Int).Set(number)` copies the number instead of keeping the caller's pointer, following the rule from step 2.
 
 ### 3.7 Test the blocks Poll sends
 
@@ -488,21 +490,21 @@ func TestPoll(t *testing.T) {
 		{"one at a time", []uint64{5, 6, 7}, []uint64{5, 6, 7}},
 		// add the other rows from the table below
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			out := make(chan *types.Header)
-			go Poll(ctx, &fakeSource{latest: tc.latest}, time.Millisecond, out)
+			newHeaders := make(chan *types.Header)
+			go Poll(ctx, &fakeSource{latest: testCase.latest}, time.Millisecond, newHeaders)
 
-			for _, want := range tc.want {
+			for _, wantNumber := range testCase.want {
 				select {
-				case h := <-out:
-					if h.Number.Uint64() != want {
-						t.Fatalf("got block %d, want %d", h.Number, want)
+				case header := <-newHeaders:
+					if header.Number.Uint64() != wantNumber {
+						t.Fatalf("got block %d, want %d", header.Number, wantNumber)
 					}
 				case <-time.After(time.Second):
-					t.Fatalf("no block %d after one second", want)
+					t.Fatalf("no block %d after one second", wantNumber)
 				}
 			}
 			// task 3.7 extra check goes here
@@ -517,11 +519,11 @@ func TestPoll(t *testing.T) {
 | no new block | `5, 5, 6` | `5, 6` | block 5 is not sent twice |
 | missed blocks | `5, 8` | `5, 6, 7, 8` | blocks 6 and 7 are fetched, not skipped |
 
-Four new pieces appear here. `go Poll(...)` starts `Poll` in a goroutine, a function that runs at the same time as the rest of the test, so the test can receive while `Poll` sends. `make(chan *types.Header)` creates the channel they share, and `h := <-out` receives from it. `context.WithCancel` gives a context plus a `cancel` function, and `defer cancel()` stops `Poll` when the row ends, so it does not keep running in the background. `time.After(time.Second)` is a channel that fires once after a second, so a broken `Poll` fails the test instead of hanging it. An interval of one millisecond keeps the whole test fast.
+Four new pieces appear here. `go Poll(...)` starts `Poll` in a goroutine, a function that runs at the same time as the rest of the test, so the test can receive while `Poll` sends. `make(chan *types.Header)` creates the channel they share, and `header := <-newHeaders` receives from it. `context.WithCancel` gives a context plus a `cancel` function, and `defer cancel()` stops `Poll` when the row ends, so it does not keep running in the background. `time.After(time.Second)` is a channel that fires once after a second, so a broken `Poll` fails the test instead of hanging it. An interval of one millisecond keeps the whole test fast.
 
-At the extra-check line, make sure nothing more arrives. Write a second `select` with two cases: `h := <-out` fails with `t.Fatalf("got extra block %d", h.Number)`, and `<-time.After(50 * time.Millisecond)` does nothing.
+At the extra-check line, make sure nothing more arrives. Write a second `select` with two cases: `header := <-newHeaders` fails with `t.Fatalf("got extra block %d", header.Number)`, and `<-time.After(50 * time.Millisecond)` does nothing.
 
-Run `go test -v ./watch`. Then prove the test can fail: delete the line that adds 1 to `last` in part 2 of task 3.5, run again, and see every row fail, two with `got block 6, want 7` and one with `got extra block 6`, because `Poll` now sends block 6 over and over. Put the line back.
+Run `go test -v ./watch`. Then prove the test can fail: delete the `lastSent++` line in part 2 of task 3.5, run again, and see every row fail, two with `got block 6, want 7` and one with `got extra block 6`, because `Poll` now sends block 6 over and over. Put the line back.
 
 ### 3.8 Stopping and failing
 
@@ -530,14 +532,14 @@ This task checks the two ways out of `Poll`, a cancel and a node error.
 ```go
 func TestPollStops(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	out := make(chan *types.Header)
-	done := make(chan error)
-	go func() { done <- Poll(ctx, &fakeSource{latest: []uint64{5}}, time.Millisecond, out) }()
+	newHeaders := make(chan *types.Header)
+	pollResult := make(chan error)
+	go func() { pollResult <- Poll(ctx, &fakeSource{latest: []uint64{5}}, time.Millisecond, newHeaders) }()
 
-	<-out
+	<-newHeaders
 	cancel()
 	select {
-	case err := <-done:
+	case err := <-pollResult:
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("got %v, want context.Canceled", err)
 		}
@@ -547,9 +549,9 @@ func TestPollStops(t *testing.T) {
 }
 ```
 
-`go func() { ... }()` starts a goroutine from a function with no name, written in place, and the `()` at the end calls it. It sends whatever `Poll` returns into `done`, which is how the test gets the error back from the other goroutine. `errors.Is` checks whether an error is, or wraps, a given one.
+`go func() { ... }()` starts a goroutine from a function with no name, written in place, and the `()` at the end calls it. It sends whatever `Poll` returns into `pollResult`, which is how the test gets the error back from the other goroutine. `errors.Is` checks whether an error is, or wraps, a given one.
 
-Then write `TestPollError`. Create `&fakeSource{err: errors.New("node down")}`, call `Poll` directly (no goroutine, since it returns on the first fetch) with `context.Background()`, an interval of one millisecond and `make(chan *types.Header)`, and fail when the error is `nil`. Add `t.Log(err)` to see `fetching latest block: node down`.
+Then write `TestPollError`. Create `source := &fakeSource{err: errors.New("node down")}`, call `Poll` directly (no goroutine, since it returns on the first fetch) with `context.Background()`, an interval of one millisecond and `make(chan *types.Header)`, and fail when the error is `nil`. Add `t.Log(err)` to see `fetching latest block: node down`.
 
 Finally run the tests with the race detector.
 
@@ -602,21 +604,21 @@ const pollEvery = 12 * time.Second
 
 func follow(ctx context.Context, client *ethclient.Client, url string, handle func(*types.Header) error) error {
 	headers := make(chan *types.Header)
-	errs := make(chan error, 1)
+	watchErrors := make(chan error, 1)
 	// task 4.5 adds the subscription here
-	go func() { errs <- watch.Poll(ctx, client, pollEvery, headers) }()
+	go func() { watchErrors <- watch.Poll(ctx, client, pollEvery, headers) }()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case err := <-errs:
+		case err := <-watchErrors:
 			if ctx.Err() != nil {
 				return nil
 			}
 			return err
-		case h := <-headers:
-			if err := handle(h); err != nil {
+		case header := <-headers:
+			if err := handle(header); err != nil {
 				return err
 			}
 		}
@@ -624,7 +626,7 @@ func follow(ctx context.Context, client *ethclient.Client, url string, handle fu
 }
 ```
 
-`handle` is a function stored in a parameter, the same idea as the `call` field in ethquery's `TestMethods`. `blocks` passes one that prints the block line, and `balance` passes one that checks the balance. The `1` in `make(chan error, 1)` gives the channel room for one value, so the goroutine can drop its error in and finish even after `follow` has stopped listening. Without it, that goroutine would wait forever. In the `errs` case, an error that arrives after Ctrl+C is just `Poll` reporting the cancel, so it is not treated as a failure.
+`handle` is a function stored in a parameter, the same idea as the `call` field in ethquery's `TestMethods`. `blocks` passes one that prints the block line, and `balance` passes one that checks the balance. `watchErrors` carries the one error that ends the watch. The `1` in `make(chan error, 1)` gives the channel room for one value, so the goroutine can drop its error in and finish even after `follow` has stopped listening. Without it, that goroutine would wait forever. In the `watchErrors` case, an error that arrives after Ctrl+C is just `Poll` reporting the cancel, so it is not treated as a failure.
 
 ### 4.4 The blocks subcommand
 
@@ -639,7 +641,7 @@ defer stop()
 
 `os/signal` lets a program hear Ctrl+C, which the terminal sends as an interrupt signal. `NotifyContext` gives a context that is cancelled when that signal arrives, so pressing Ctrl+C stops `Poll` through the same `ctx.Done()` you tested in task 3.8, and the program ends normally with exit code 0. `stop` stops listening, so a second Ctrl+C kills the program the usual way. Go refuses to build when a variable is declared and never used, which is why `ctx` waits until this task, the first one that uses it.
 
-In `case "blocks":`, call `connect()`, then `follow(ctx, client, url, ...)` with a function that calls `watch.FormatHead(h)`, returns its error if there is one, prints the line and returns `nil`. Pass `fail` any error `follow` returns.
+In `case "blocks":`, call `connect()`, then `follow(ctx, client, url, ...)` with a function `func(header *types.Header) error` that calls `watch.FormatHead(header)`, returns its error if there is one, prints the line and returns `nil`. Pass `fail` any error `follow` returns.
 
 Run `go build`, then `./ethwatch blocks`. The first line appears at once, and then one more about every 12 seconds. Press Ctrl+C after three lines, run `echo $?`, and expect `0`.
 
@@ -651,18 +653,18 @@ A `wss://` URL opens a websocket, a connection that stays open so the node can s
 
 ```go
 if strings.HasPrefix(url, "ws") {
-	sub, err := client.SubscribeNewHead(ctx, headers)
+	subscription, err := client.SubscribeNewHead(ctx, headers)
 	if err != nil {
 		return fmt.Errorf("subscribing to new blocks: %w", err)
 	}
-	defer sub.Unsubscribe()
-	go func() { errs <- <-sub.Err() }()
+	defer subscription.Unsubscribe()
+	go func() { watchErrors <- <-subscription.Err() }()
 } else {
-	go func() { errs <- watch.Poll(ctx, client, pollEvery, headers) }()
+	go func() { watchErrors <- watch.Poll(ctx, client, pollEvery, headers) }()
 }
 ```
 
-`SubscribeNewHead` sends every new header into `headers`, the same channel `Poll` would use, so the loop below does not change. `sub.Err()` is a channel that delivers an error if the connection drops, and `errs <- <-sub.Err()` passes it on (receive from one channel, send into the other). `defer sub.Unsubscribe()` closes the subscription when `follow` returns.
+`SubscribeNewHead` sends every new header into `headers`, the same channel `Poll` would use, so the loop below does not change. `subscription.Err()` is a channel that delivers an error if the connection drops, and `watchErrors <- <-subscription.Err()` passes it on (receive from one channel, send into the other). `defer subscription.Unsubscribe()` closes the subscription when `follow` returns.
 
 Run it with your websocket URL for this one command, without putting the key in your terminal history.
 
@@ -680,11 +682,11 @@ In `case "balance":`, do these things in order.
 
 1. Check the address exactly as in ethquery task 5.3 (points 1 and 2), with `address.ToChecksum` and the mixed-case rule.
 2. Turn it into go-ethereum's address type with `account := common.HexToAddress(checked)`, importing `"github.com/ethereum/go-ethereum/common"`.
-3. Call `connect()`, then get the starting balance with `client.BalanceAt(ctx, account, nil)`, convert it to ether with `units.Convert`, and print `fmt.Println("watching", checked, "balance", ether, "ETH")`.
+3. Call `client, url := connect()`, then get the starting balance with `start, err := client.BalanceAt(ctx, account, nil)`, convert it with `startInEther, err := units.Convert(start.String(), "wei", "ether")`, and print `fmt.Println("watching", checked, "balance", startInEther, "ETH")`.
 4. Create `tracker := watch.NewTracker(start)`.
-5. Call `follow` with a function that gets `bal` with `client.BalanceAt(ctx, account, nil)`, calls `tracker.Update(bal)`, and returns `nil` when nothing changed. Otherwise it formats the change with `watch.SignedEther`, converts `bal` to ether, and prints `fmt.Printf("block %s | %s ETH | now %s ETH\n", h.Number, diff, now)`.
+5. Call `follow` with a function `func(header *types.Header) error`. It gets `balance, err := client.BalanceAt(ctx, account, nil)`, calls `change, changed := tracker.Update(balance)`, and returns `nil` when nothing changed. Otherwise it formats the change with `signedChange, err := watch.SignedEther(change)`, converts the new balance with `balanceInEther, err := units.Convert(balance.String(), "wei", "ether")`, and prints `fmt.Printf("block %s | %s ETH | now %s ETH\n", header.Number, signedChange, balanceInEther)`.
 
-The `nil` in `BalanceAt` asks for the balance at the latest block, not at `h.Number`. Asking for `h.Number` is more exact, but public nodes are often several machines behind one URL, and over a subscription the machine that answers may not have the brand-new block yet, which fails with `block not found`. The tradeoff is that a change can show up one block late, next to the following block's number.
+The `nil` in `BalanceAt` asks for the balance at the latest block, not at `header.Number`. Asking for `header.Number` is more exact, but public nodes are often several machines behind one URL, and over a subscription the machine that answers may not have the brand-new block yet, which fails with `block not found`. The tradeoff is that a change can show up one block late, next to the following block's number.
 
 Run `./ethwatch balance 0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97`. That is a block builder's address, which receives ether in many blocks, so a change line usually appears within a minute.
 
