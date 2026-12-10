@@ -278,19 +278,46 @@ A `switch wei.Sign()` with `case 1:` and `case -1:` reads well here, with the ze
 
 ### 2.9 Test signed ether
 
-This task checks the sign and the conversion together.
+This task checks the sign and the conversion together, with the same shape of test as `TestTransferCost` in task 2.3.
 
-Add `TestSignedEther` with a table of `wei, want string`, building the input with `SetString(testCase.wei, 10)` as in task 2.3.
+Each row holds an amount of wei and the text `SignedEther` should return for it. The wei is written as a string in the table, because `-1000000000000000000` is too long to type comfortably as a Go number. `SignedEther` takes a `*big.Int`, not a string, so each row first turns the string into a `big.Int` and then passes that in.
 
-| wei | want |
-|---|---|
-| `0` | `0` |
-| `1000000000000000000` | `+1` |
-| `-1000000000000000000` | `-1` |
-| `500000000000000000` | `+0.5` |
-| `-1` | `-0.000000000000000001` |
+| wei | want | Why |
+|---|---|---|
+| `0` | `0` | zero gets no sign |
+| `1000000000000000000` | `+1` | 1 ether in |
+| `-1000000000000000000` | `-1` | 1 ether out |
+| `500000000000000000` | `+0.5` | half an ether in |
+| `-1` | `-0.000000000000000001` | the smallest possible loss, 1 wei |
 
-`SetString` reads the minus sign in the negative rows, the same behaviour that made you keep `isHex` in ethquery task 2.5. Here it is what you want. Run `go test -v ./watch`.
+Add this test to `watch/balance_test.go`.
+
+```go
+func TestSignedEther(t *testing.T) {
+	cases := []struct {
+		wei  string
+		want string
+	}{
+		{"0", "0"},
+		// add the other rows from the table above
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.wei, func(t *testing.T) {
+			wei, _ := new(big.Int).SetString(testCase.wei, 10)
+			got, err := SignedEther(wei)
+			// your checks go here
+		})
+	}
+}
+```
+
+Line by line, the row body does three things.
+
+1. `new(big.Int).SetString(testCase.wei, 10)` reads the string in base 10 into a fresh `big.Int`, the same call as in task 2.3. It reads a leading minus sign too, so `"-1"` becomes the number -1. (This is the behaviour that made you keep `isHex` in ethquery task 2.5, and here it is what you want.) The `_` throws away the `ok` value, since every string in the table is a valid number.
+2. `SignedEther(wei)` is the function under test, and `got` is the text it returns.
+3. At the checks line, write the usual two: fail with `t.Fatalf("unexpected error: %v", err)` when `err != nil`, then fail with `t.Errorf("got %s, want %s", got, testCase.want)` when `got != testCase.want`.
+
+Run `go test -v ./watch` and expect five passing rows under `TestSignedEther`.
 
 ### 2.10 Fuzz the tracker
 
