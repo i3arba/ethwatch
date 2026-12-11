@@ -439,7 +439,7 @@ for {
 }
 ```
 
-`for { }` with no condition loops forever, and the `return` statements are the only ways out. A ticker sends on its channel `ticker.C` once per interval, and `defer ticker.Stop()` releases it when `Poll` returns. `select` waits on several channels at once and runs the first case that is ready. `ctx.Done()` is a channel that closes when the context is cancelled, so this `select` means "wait for the next tick, unless someone says stop first". `ctx.Err()` then says why, usually `context.Canceled`. `isFirstRound` and `lastSent` (the number of the last block sent) are used in task 3.5, so the build complains until then.
+`for { }` with no condition loops forever, and the `return` statements are the only ways out. A ticker is a clock that runs in the background and sends the current time on its channel `ticker.C` once per interval, and `defer ticker.Stop()` switches that clock off when `Poll` returns, so it stops ticking for a loop that no longer exists. `select` waits on several channels at once and runs the first case that is ready. `ctx.Done()` is a channel that closes when the context is cancelled, so this `select` means "wait for the next tick, unless someone says stop first". `ctx.Err()` then says why, usually `context.Canceled`. `isFirstRound` and `lastSent` (the number of the last block sent) are used in task 3.5, so the build complains until then.
 
 When fetching fails, `Poll` returns, and the whole watch stops. The tradeoff is that a single network hiccup ends a long watch. Retrying is out of scope for this project.
 
