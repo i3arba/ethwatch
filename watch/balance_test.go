@@ -62,3 +62,38 @@ func TestSignedEther(t *testing.T) {
 		})
 	}
 }
+
+func FuzzTracker(f *testing.F) {
+	// Set the initial inputs for the fuzzer
+	f.Add(uint64(100), uint64(150))
+	// Define the fuzzing structure
+	f.Fuzz(func(t *testing.T, startValue uint64, futureValue uint64) {
+		// Convert the uint64 fuzzed values into bigInts
+		start := new(big.Int).SetUint64(startValue)
+		next := new(big.Int).SetUint64(futureValue)
+
+		// Start the Tracker wiht the `start` value.
+		tracker := NewTracker(start)
+
+		// Calls the function under test
+		change, changed := tracker.Update(next)
+
+		// First Property: if `changed == true`,
+		// `startValue` must be different than `futureValue`
+		if changed != (startValue != futureValue) {
+			t.Fatalf("expected %v, received %v", changed, (startValue != futureValue))
+		}
+
+		if changed {
+			sum := new(big.Int).Add(new(big.Int).SetUint64(startValue), change)
+
+			if sum.Cmp(new(big.Int).SetUint64(futureValue)) != 0 {
+				t.Fatalf("expected %v, received %v", futureValue, sum)
+			}
+		}
+
+		if start.Cmp(new(big.Int).SetUint64(startValue)) != 0 || next.Cmp(new(big.Int).SetUint64(futureValue)) != 0 {
+			t.Fatalf("initial value mutated")
+		}
+	})
+}
