@@ -371,7 +371,7 @@ The fuzzer now picks two numbers per run, `startValue` and `nextValue`, and `f.A
 2. When `changed` is true, compute `sum := new(big.Int).Add(new(big.Int).SetUint64(startValue), change)` and fail when `sum.Cmp(new(big.Int).SetUint64(nextValue)) != 0`. The expected value is rebuilt from `startValue`, not taken from `start`, because `start` is the box the property suspects.
 3. Fail when `start` no longer equals `startValue` or `next` no longer equals `nextValue`, comparing each with `Cmp` against a fresh `SetUint64` of the original.
 
-Run `go test -fuzz=FuzzTracker -fuzztime=30s ./watch`. Then break the rule: change part 2 of `Update` to `change := tracker.last.Sub(balance, tracker.last)`. Run `go test ./watch` and see `TestTracker` still pass. Then fuzz again and watch it fail straight away. Put `new(big.Int)` back, and delete the `watch/testdata` folder the fuzzer created to save the failing input, since that bug was planted.
+Run `go test -fuzz=FuzzTracker -fuzztime=30s ./watch`. Then break the rule: change part 2 of `Update` to `change := tracker.last.Sub(balance, tracker.last)`. Run `go test -run TestTracker ./watch` and see `TestTracker` still pass, since `-run` picks which tests to run by name. Then run plain `go test ./watch` and see it fail in `FuzzTracker/seed#0`. Plain `go test` never fuzzes, but it does run every fuzz test once on each pair you gave `f.Add`, and the pair 100 and 150 is already enough to catch this bug. Fuzzing again fails straight away too, for the same reason. Put `new(big.Int)` back. If a `watch/testdata` folder appeared (the fuzzer saves failing inputs it found itself there, but not failing seeds), delete it, since that bug was planted.
 
 Done when `go test ./watch` passes and 30 seconds of fuzzing finds nothing.
 
