@@ -44,7 +44,6 @@ func Poll(ctx context.Context, source HeaderSource, interval time.Duration, newH
 			return fmt.Errorf("fetching latest block: %w", err)
 		}
 
-		// task 3.5 goes here
 		if isFirstRound {
 			// We call send with the received inputs, plus the queried latest block number
 			err = send(ctx, newHeaders, latest)
@@ -55,12 +54,12 @@ func Poll(ctx context.Context, source HeaderSource, interval time.Duration, newH
 			// If it succeeds
 			// update `lastSent`
 			lastSent = latest.Number.Uint64()
-			// Update isFirstRount, because it's passed.
+			// Update isFirstRound, because it's passed.
 			isFirstRound = false
 		}
 
 		// While lastSent is smaller than latest
-		if lastSent < latest.Number.Uint64() {
+		for lastSent < latest.Number.Uint64() {
 			// query a new block number
 			header, err := source.HeaderByNumber(ctx, new(big.Int).SetUint64(lastSent+1))
 			// If the call failed, return the node's error with our message on top.
