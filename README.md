@@ -2,8 +2,6 @@
 
 ethwatch is a small program you run in the terminal to watch the Ethereum network as it moves: it prints a line for every new block, or a line each time a chosen address gains or loses ether.
 
-> Work in progress. This project is being built step by step, so the commands below may not work yet.
-
 ## What it does
 
 The program watches Ethereum and never changes anything. It cannot send money, needs no wallet, and never sees a private key.
@@ -12,7 +10,7 @@ Ethereum adds a new block, a bundle of recent transactions, about every 12 secon
 
 ## Why it exists
 
-I'm a smart contract developer learning a programming language called Go, and this is the third of seven projects I'm building to learn it. The first, [ethkit](https://github.com/i3arba/ethkit), checks addresses and converts amounts. The second, [ethquery](https://github.com/i3arba/ethquery), asks a node simple questions using only what Go provides out of the box. ethwatch switches to go-ethereum, the toolkit the most used Ethereum software is built on, and adds the new part, which is watching instead of asking once. I write every line myself, and the step-by-step plan I follow is in [SPEC.md](SPEC.md).
+I'm a smart contract developer learning a programming language called Go, and this is the third of seven projects I'm building to learn it. The first, [ethkit](https://github.com/i3arba/ethkit), checks addresses and converts amounts. The second, [ethquery](https://github.com/i3arba/ethquery), asks a node simple questions using only what Go provides out of the box. ethwatch switches to go-ethereum, the toolkit the most used Ethereum software is built on, and adds the new part, which is watching instead of asking once. I wrote every line myself, and the step-by-step plan I followed is in [SPEC.md](SPEC.md).
 
 ## How to use it
 
@@ -41,6 +39,13 @@ ethwatch balance 0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97
 ```
 
 A node address starting with `https://` makes ethwatch check for news every 12 seconds. One starting with `wss://` keeps a connection open, so the node tells ethwatch about each block the moment it is made.
+
+When something is wrong, ethwatch says what and stops. A mistyped address is caught before anything is sent, because Ethereum addresses carry a pattern of capital letters that breaks when a character changes.
+
+```bash
+ethwatch balance 0x4838b106fcE9647Bdf1E7877BF73cE8B0BAD5f97
+# error: bad checksum, did you mean 0x4838B106FCe9647Bdf1E7877BF73cE8B0BAD5f97?
+```
 
 ## How it works
 
@@ -72,5 +77,5 @@ ethwatch/
 ├── main.go        reads what you type, connects to the node and prints
 ├── watch/         the math, the block watcher, and their tests
 ├── .env.example   the node settings to fill in, with placeholders
-└── SPEC.md        the step-by-step plan I follow
+└── SPEC.md        the step-by-step plan I followed
 ```
