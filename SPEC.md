@@ -598,6 +598,8 @@ This step wires `watch` and go-ethereum into `main.go` in seven small tasks, and
 
 This task replaces the temporary lines from task 1.4 with the usual structure.
 
+Start by deleting everything inside `main`, so it is empty again, and remove the imports that only those lines used (`context` and `ethclient`). Go refuses to build with an unused import, and both come back in later tasks.
+
 Copy `usage` and `fail` from ethquery and change the usage text to two lines, `ethwatch blocks` and `ethwatch balance <address>`. In `main`, call `usage()` when `len(os.Args) < 2`, then `switch os.Args[1]` with cases `"blocks"` and `"balance"` and the same `default` as ethquery. `blocks` takes nothing, so `len(os.Args)` must be 2, and `balance` must be 3.
 
 Run `go run . hello` and see the unknown-command message.
@@ -668,7 +670,26 @@ defer stop()
 
 `os/signal` lets a program hear Ctrl+C, which the terminal sends as an interrupt signal. `NotifyContext` gives a context that is cancelled when that signal arrives, so pressing Ctrl+C stops `Poll` through the same `ctx.Done()` you tested in task 3.8, and the program ends normally with exit code 0. `stop` stops listening, so a second Ctrl+C kills the program the usual way. Go refuses to build when a variable is declared and never used, which is why `ctx` waits until this task, the first one that uses it.
 
-In `case "blocks":`, call `connect()`, then `follow(ctx, client, url, ...)` with a function `func(header *types.Header) error` that calls `watch.FormatHead(header)`, returns its error if there is one, prints the line and returns `nil`. Pass `fail` any error `follow` returns.
+`follow`'s last parameter, `handle`, must be a function that takes one header and returns only an error. `watch.FormatHead` does not fit, because it returns a string and an error, and it does not print anything. So you write a small function right in the call, with no name, that does the job for one block: build the line, print it, and report any error.
+
+```go
+case "blocks":
+	// argument check from task 4.1 stays here
+	client, url := connect()
+	err := follow(ctx, client, url, func(header *types.Header) error {
+		line, err := watch.FormatHead(header)
+		if err != nil {
+			return err
+		}
+		fmt.Println(line)
+		return nil
+	})
+	if err != nil {
+		fail(err)
+	}
+```
+
+Read it from the inside out. The function between `func(header *types.Header) error {` and the closing `}` is not run here. It is handed to `follow`, which runs it once for every header that arrives. Returning `nil` tells `follow` "this block went fine, keep going", and returning an error makes `follow` stop and return that error. When `follow` ends, the `if err != nil` after it passes the error to `fail`, which prints it and exits with code 1. When you press Ctrl+C, `follow` returns `nil`, so nothing is printed and the program exits with code 0.
 
 Run `go build`, then `./ethwatch blocks`. The first line appears at once, and then one more about every 12 seconds. Press Ctrl+C after three lines, run `echo $?`, and expect `0`.
 
@@ -685,15 +706,21 @@ if strings.HasPrefix(url, "ws") {
 		return fmt.Errorf("subscribing to new blocks: %w", err)
 	}
 	defer subscription.Unsubscribe()
-	go func() { watchErrors <- <-subscription.Err() }()
+	go func() {
+		// Wait until the subscription reports a problem.
+		err := <-subscription.Err()
+		// Pass it on to the channel follow listens to.
+		// The two lines can be merged into one: watchErrors <- <-subscription.Err()
+		watchErrors <- err
+	}()
 } else {
 	go func() { watchErrors <- watch.Poll(ctx, client, pollEvery, headers) }()
 }
 ```
 
-`SubscribeNewHead` sends every new header into `headers`, the same channel `Poll` would use, so the loop below does not change. `subscription.Err()` is a channel that delivers an error if the connection drops, and `watchErrors <- <-subscription.Err()` passes it on (receive from one channel, send into the other). `defer subscription.Unsubscribe()` closes the subscription when `follow` returns.
+`SubscribeNewHead` sends every new header into `headers`, the same channel `Poll` would use, so the loop below does not change. `subscription.Err()` is a channel that delivers an error if the connection drops, and the goroutine passes it on in two steps: `err := <-subscription.Err()` receives the error (the arrow on the left of a channel takes a value out), and `watchErrors <- err` sends it into `watchErrors` (the arrow pointing at a channel puts a value in). Forwarding it there lets the one `select` in `follow` handle errors from both polling and the subscription. `defer subscription.Unsubscribe()` closes the subscription when `follow` returns.
 
-Run it with your websocket URL for this one command, without putting the key in your terminal history.
+Run `go build`, then run it with your websocket URL for this one command, without putting the key in your terminal history.
 
 ```bash
 ETH_RPC_URL=$ETH_WS_URL ./ethwatch blocks
@@ -709,13 +736,14 @@ In `case "balance":`, do these things in order.
 
 1. Check the address exactly as in ethquery task 5.3 (points 1 and 2), with `address.ToChecksum` and the mixed-case rule.
 2. Turn it into go-ethereum's address type with `account := common.HexToAddress(checked)`, importing `"github.com/ethereum/go-ethereum/common"`.
-3. Call `client, url := connect()`, then get the starting balance with `start, err := client.BalanceAt(ctx, account, nil)`, convert it with `startInEther, err := units.Convert(start.String(), "wei", "ether")`, and print `fmt.Println("watching", checked, "balance", startInEther, "ETH")`.
+3. Call `client, url := connect()`, then get the starting balance with `start, err := client.BalanceAt(ctx, account, nil)`, convert it with `startInEther, err := units.Convert(start.String(), "wei", "ether")`, and print `fmt.Println("watching", checked, "balance", startInEther, "ETH")`. Check `err` with `fail(err)` after each of the two calls, since a failed `BalanceAt` leaves `start` as `nil`.
 4. Create `tracker := watch.NewTracker(start)`.
-5. Call `follow` with a function `func(header *types.Header) error`. It gets `balance, err := client.BalanceAt(ctx, account, nil)`, calls `change, changed := tracker.Update(balance)`, and returns `nil` when nothing changed. Otherwise it formats the change with `signedChange, err := watch.SignedEther(change)`, converts the new balance with `balanceInEther, err := units.Convert(balance.String(), "wei", "ether")`, and prints `fmt.Printf("block %s | %s ETH | now %s ETH\n", header.Number, signedChange, balanceInEther)`.
+5. Call `follow` with a function `func(header *types.Header) error`. It gets `balance, err := client.BalanceAt(ctx, account, nil)`, calls `change, changed := tracker.Update(balance)`, and returns `nil` when nothing changed. Otherwise it formats the change with `signedChange, err := watch.SignedEther(change)`, converts the new balance with `balanceInEther, err := units.Convert(balance.String(), "wei", "ether")`, and prints `fmt.Printf("block %s | %s ETH | now %s ETH\n", header.Number, signedChange, balanceInEther)`. After each of the three calls that return an error, write `if err != nil { return err }`, not `fail(err)`, so `follow` stops cleanly and closes the subscription on its way out. End the function with `return nil`, which tells `follow` the block went fine. Go requires it, because a function that promises to return an error must return something on every path, and without it the build fails with `missing return`.
+6. As in task 4.4, check the error `follow` returns and pass it to `fail`.
 
 The `nil` in `BalanceAt` asks for the balance at the latest block, not at `header.Number`. Asking for `header.Number` is more exact, but public nodes are often several machines behind one URL, and over a subscription the machine that answers may not have the brand-new block yet, which fails with `block not found`. The tradeoff is that a change can show up one block late, next to the following block's number.
 
-Run `./ethwatch balance 0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97`. That is a block builder's address, which receives ether in many blocks, so a change line usually appears within a minute.
+Run `go build`, then `./ethwatch balance 0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97`. That is a block builder's address, which receives ether in many blocks, so a change line usually appears within a minute.
 
 ### 4.7 Try it by hand
 
